@@ -94,6 +94,30 @@ Deno.serve(async (req) => {
   let input: { action?: string; contest_id?: string; problem_id?: string; source_code?: string; stdin?: string; ai_declaration?: boolean };
   try { input = await req.json(); } catch { return response(400, { error: "So‘rov ma’lumotlari noto‘g‘ri." }); }
   const action = input.action;
+  if (action === "create_student_accounts") {
+    if (profile.role !== "teacher") return response(403, { error: "Hisoblarni faqat o‘qituvchi tayyorlay oladi." });
+    const students = [
+      { login: "muborak8", email: "muborak8@students.local", full_name: "Muborak (8-sinf)" },
+      { login: "elnazar7", email: "elnazar7@students.local", full_name: "Elnazar (7-sinf)" },
+    ];
+    const accounts = [];
+    for (const student of students) {
+      const bytes = crypto.getRandomValues(new Uint8Array(18));
+      const password = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      const { data: existing } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+      const oldUser = existing.users.find((candidate) => candidate.email === student.email);
+      const created = oldUser
+        ? await admin.auth.admin.updateUserById(oldUser.id, { password })
+        : await admin.auth.admin.createUser({ email: student.email, password, email_confirm: true });
+      if (created.error || !created.data.user) return response(500, { error: `${student.login} hisobi yaratilmadi.` });
+      const { error: profileError } = await admin.from("profiles").upsert({
+        id: created.data.user.id, full_name: student.full_name, role: "student",
+      }, { onConflict: "id" });
+      if (profileError) return response(500, { error: `${student.login} profili saqlanmadi.` });
+      accounts.push({ login: student.login, password });
+    }
+    return response(200, { accounts, note: "Parollar faqat shu javobda ko‘rinadi. Nusxalab, shaxsiy tarzda yuboring." });
+  }
   if (action === "join") {
     if (profile.role !== "student" || !input.contest_id) return response(400, { error: "O‘quvchi va musobaqa IDsi kerak." });
     const { data: contest } = await admin.from("contests").select("id,status,starts_at,duration_minutes").eq("id", input.contest_id).maybeSingle();
